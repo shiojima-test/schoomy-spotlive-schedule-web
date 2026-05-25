@@ -2,7 +2,7 @@
    schoomy-spotlive-schedule-web
    render.js v1.0
    v7.3デザインに、Google Sheets CSVの内容を流し込む
-   (5月号固定で動作)
+   (6月号固定で動作)
    ============================================ */
 
 const CSV_BASE = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vT5qcYlVWjKjBkMGcBvuLIH-JXuP6STOWx1j2ZjtjiAtk4mnHQhOfMYfVnuh8tYVmkhnYVg2CYsugge/pub';
@@ -43,7 +43,7 @@ init().catch(err => {
 });
 
 async function init() {
-  const month = '2026-05'; // 5月号固定
+  const month = '2026-06'; // 6月号固定
 
   // 1. ヘッダー
   setHeader(month);
@@ -55,7 +55,7 @@ async function init() {
   ]);
 
   const catalog = parseCatalog(parseCSV(catalogText));
-  const monthRows = parseMonthSchedule(parseCSV(scheduleText), 5);
+  const monthRows = parseMonthSchedule(parseCSV(scheduleText), 6);
 
   // 3. その月で初回放送される番組を集める(各カテゴリ4本)
   const firstAirByProgram = collectFirstAir(monthRows);
