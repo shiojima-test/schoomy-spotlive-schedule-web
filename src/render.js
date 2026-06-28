@@ -1,8 +1,8 @@
 /* ============================================
    schoomy-spotlive-schedule-web
-   render.js v1.0
+   render.js v2.0
    v7.3デザインに、Google Sheets CSVの内容を流し込む
-   (6月号固定で動作)
+   (?month=YYYY-MM で対象月を動的決定／未指定なら当月JST)
    ============================================ */
 
 const CSV_BASE = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vT5qcYlVWjKjBkMGcBvuLIH-JXuP6STOWx1j2ZjtjiAtk4mnHQhOfMYfVnuh8tYVmkhnYVg2CYsugge/pub';
@@ -36,6 +36,22 @@ const SLOT_COLS = [
 // 5月の有効週(W1-W4)。W="5(1)"等の月跨ぎ行は除外
 const VALID_WEEKS = ['1', '2', '3', '4'];
 
+// =========== 対象月・版の決定 ===========
+// 対象月: URLの ?month=YYYY-MM を最優先。無効/未指定なら当月(JST)にフォールバック。
+// build-pdf.js が ?month= を必ず付けるため、本番では基本URL値が使われる。
+function resolveMonth() {
+  const p = new URLSearchParams(location.search).get('month');
+  if (p && /^\d{4}-\d{2}$/.test(p)) return p;
+  const jst = new Date(Date.now() + 9 * 60 * 60 * 1000); // UTC+9
+  return `${jst.getUTCFullYear()}-${String(jst.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+// 版表示: URLに ?v=v1.8 等があればタイトルに反映(無ければ空)。
+function resolveVersion() {
+  const v = new URLSearchParams(location.search).get('v');
+  return v ? String(v).trim() : '';
+}
+
 // =========== エントリーポイント ===========
 init().catch(err => {
   console.error('[render] error:', err);
@@ -43,7 +59,8 @@ init().catch(err => {
 });
 
 async function init() {
-  const month = '2026-06'; // 6月号固定
+  const month = resolveMonth();                     // ?month=YYYY-MM を読む(未指定は当月JST)
+  const [yearNum, monthNum] = month.split('-').map(n => parseInt(n, 10));
 
   // 1. ヘッダー
   setHeader(month);
@@ -55,7 +72,7 @@ async function init() {
   ]);
 
   const catalog = parseCatalog(parseCSV(catalogText));
-  const monthRows = parseMonthSchedule(parseCSV(scheduleText), 6);
+  const monthRows = parseMonthSchedule(parseCSV(scheduleText), monthNum, yearNum);
 
   // 3. その月で初回放送される番組を集める(各カテゴリ4本)
   const firstAirByProgram = collectFirstAir(monthRows);
@@ -75,7 +92,8 @@ function setHeader(month) {
   document.getElementById('issue-text').textContent = `${y}年${mNum}月号 ／ ISSUE  No.${mNum}`;
   document.getElementById('month-mark').textContent = `${mNum}月号`;
   document.getElementById('subline-desc').textContent = '毎日20分、4ジャンルの授業をライブ配信。今月は新作16タイトルをお届け。';
-  document.title = `スクーミースポットライブ放送スケジュール ${y}年${mNum}月号 v1.0`;
+  const ver = resolveVersion();
+  document.title = `スクーミースポットライブ放送スケジュール ${y}年${mNum}月号${ver ? ' ' + ver : ''}`;
 }
 
 // =========== CSV取得・パース ===========
@@ -159,7 +177,8 @@ function parseCatalog(rows) {
 
 // =========== スケジュールのパース ===========
 // 対象月の日次行を {date, day, dayOfWeek, week, holiday, slots[]} として抽出
-function parseMonthSchedule(rows, targetMonth) {
+function parseMonthSchedule(rows, targetMonth, targetYear) {
+  const yr = targetYear || 2026;
   const headerIdx = rows.findIndex(r => (r[0] || '').trim() === '月' && (r[1] || '').trim() === '日');
   if (headerIdx === -1) return [];
   const result = [];
@@ -188,7 +207,7 @@ function parseMonthSchedule(rows, targetMonth) {
     }
 
     result.push({
-      date: `2026-${String(targetMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+      date: `${yr}-${String(targetMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
       day, dayOfWeek: dowCell, week, holiday, slots,
     });
   }
