@@ -56,11 +56,22 @@ const latestPath = path.join(outputDir, `schoomy-spotlive-schedule_${month}_late
   await page.goto(url, { waitUntil: 'networkidle' });
 
   // データ描画完了を待つ
+  // 注意: 枠(.sched-cell / .cat-column)は中身が空でも生成されるため、
+  //       実データである .slot-block と .show-card の件数を条件に含めること。
+  //       これが無いと「枠だけの空PDF」が success で Release されてしまう。
   await page.waitForFunction(
     () => document.querySelectorAll('#schedule-table .sched-cell').length > 5
-       && document.querySelectorAll('#catalog-grid .cat-column').length === 4,
+       && document.querySelectorAll('#catalog-grid .cat-column').length === 4
+       && document.querySelectorAll('#schedule-table .slot-block').length > 0
+       && document.querySelectorAll('#catalog-grid .show-card').length > 0,
     { timeout: 30000 }
-  );
+  ).catch(() => {
+    throw new Error(
+      `データが描画されませんでした (month=${month})。` +
+      `参照シートの誤り、またはシート未入力の可能性があります。` +
+      `上のブラウザログを確認してください。`
+    );
+  });
 
   // フォントロードを待つ
   await page.evaluate(() => document.fonts.ready);
