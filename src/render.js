@@ -9,8 +9,17 @@ const CSV_BASE = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vT5qcYlVWjKjBk
 
 const GID = {
   CATALOG: '1588173790',      // 番組統合表
-  SCHEDULE_H1: '552343211',    // 上半期(4-8月)
+  SCHEDULE_H1: '552343211',    // 上半期4月から8月末_ライブスケジュール
+  SCHEDULE_H2: '28500727',     // 下半期9月から3月末_ライブスケジュール
 };
+
+// 対象月に応じて参照するスケジュールタブを決める。
+// 4-8月 → 上半期タブ / 9-3月 → 下半期タブ
+// (1fd706c のデザイン改修時にこの分岐が欠落し、9月号が空になる不具合が発生した)
+function pickScheduleGid(month) {
+  const m = parseInt(String(month).split('-')[1], 10);
+  return (m >= 4 && m <= 8) ? GID.SCHEDULE_H1 : GID.SCHEDULE_H2;
+}
 
 function csvUrl(gid) {
   return `${CSV_BASE}?output=csv&gid=${gid}`;
@@ -68,11 +77,20 @@ async function init() {
   // 2. CSV取得
   const [catalogText, scheduleText] = await Promise.all([
     fetchCSV(GID.CATALOG),
-    fetchCSV(GID.SCHEDULE_H1),
+    fetchCSV(pickScheduleGid(month)),
   ]);
 
   const catalog = parseCatalog(parseCSV(catalogText));
   const monthRows = parseMonthSchedule(parseCSV(scheduleText), monthNum, yearNum);
+
+  // 対象月の行が1件も無い = 参照タブが間違っている / シートが未入力。
+  // ここで落とさないと「枠だけの空PDF」が正常終了扱いで公開されてしまう。
+  if (monthRows.length === 0) {
+    throw new Error(
+      `対象月のデータが0件です month=${month} gid=${pickScheduleGid(month)} ` +
+      `— 参照タブ違い、またはシート未入力の可能性があります`
+    );
+  }
 
   // 3. その月で初回放送される番組を集める(各カテゴリ4本)
   const firstAirByProgram = collectFirstAir(monthRows);
