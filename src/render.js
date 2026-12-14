@@ -1,6 +1,6 @@
 /* ============================================
    schoomy-spotlive-schedule-web
-   render.js v2.0
+   render.js v2.3
    v7.3デザインに、Google Sheets CSVの内容を流し込む
    (?month=YYYY-MM で対象月を動的決定／未指定なら当月JST)
    ============================================ */
@@ -36,10 +36,12 @@ const DAYS_JP = ['月', '火', '水', '木', '金'];
 const DAYS_EN = ['MON', 'TUE', 'WED', 'THU', 'FRI'];
 
 // 1コマ=30分×3 で1番組(=90分)。先頭スロットの担当列インデックス(右隣が番組ID)
+// 1日9コマ(30分×9)。3コマずつ ①10:20 ②13:20 ③14:50 の3ブロック。
+// ブロック内の3コマが同じ番組なら1件、違う番組(1月以降・12月の再放送など)なら番組ごとに並べる。
 const SLOT_COLS = [
-  { time: '10:20', col: 5 },
-  { time: '13:20', col: 11 },
-  { time: '14:50', col: 17 },
+  { time: '10:20', col: 5,  block: 0 }, { time: '10:50', col: 7,  block: 0 }, { time: '11:20', col: 9,  block: 0 },
+  { time: '13:20', col: 11, block: 1 }, { time: '13:50', col: 13, block: 1 }, { time: '14:20', col: 15, block: 1 },
+  { time: '14:50', col: 17, block: 2 }, { time: '15:20', col: 19, block: 2 }, { time: '15:50', col: 21, block: 2 },
 ];
 
 // 5月の有効週(W1-W4)。W="5(1)"等の月跨ぎ行は除外
@@ -159,6 +161,7 @@ function parseCatalog(rows) {
     id: idx('コマID'),
     titleJa: idx('講座タイトル(日本語)'),
     titleShort: idx('タイトル短'),
+    titleEn: idx('講座タイトル(英語/原文)'),
     sub: idx('サブタイトル/カテゴリ'),
     content: idx('内容(本文)'),
     goal: idx('目標'),
@@ -179,6 +182,7 @@ function parseCatalog(rows) {
       id,
       title: r[COL.titleJa] || '',
       titleShort: COL.titleShort >= 0 ? (r[COL.titleShort] || '') : '',
+      titleEn: COL.titleEn >= 0 ? (r[COL.titleEn] || '') : '',
       sub: r[COL.sub] || '',
       content: r[COL.content] || '',
       goal: r[COL.goal] || '',
@@ -212,16 +216,22 @@ function parseMonthSchedule(rows, targetMonth, targetYear) {
     if (!day) continue;
     if (lastMonth !== targetMonth) continue;
 
-    const week = (r[3] || '').trim();
+    // 週番号は「1」「2」…のほか「1(2)」「3(4)」の形でも入る(12月など)。
+    // 括弧の前の数字を週として使う。「5(1)」など5週目=月跨ぎ行は従来どおり除外する。
+    const weekRaw = (r[3] || '').trim();
+    const wm = weekRaw.match(/^(\d+)\s*[(（]\s*\d+\s*[)）]$/);
+    const week = (wm && wm[1] !== '5') ? wm[1] : weekRaw;
     const holiday = (r[4] || '').trim();
 
+    // 同じブロック内で同じ番組が続くコマは1件にまとめる
     const slots = [];
     for (const s of SLOT_COLS) {
       const person = (r[s.col] || '').trim();
       const programId = (r[s.col + 1] || '').trim();
-      if (programId) {
-        slots.push({ time: s.time, person, programId });
-      }
+      if (!programId) continue;
+      const last = slots[slots.length - 1];
+      if (last && last.block === s.block && last.programId === programId) continue;
+      slots.push({ time: s.time, person, programId, block: s.block });
     }
 
     result.push({
@@ -306,6 +316,11 @@ function slotDesc(s) {
 }
 
 // =========== 描画: カタログ ===========
+function englishSubtitle(t) {
+  const lines = String(t).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  return (lines[1] || lines[0] || '').replace(/\.$/, '');
+}
+
 function renderCatalog(newPrograms, catalog) {
   const grid = document.getElementById('catalog-grid');
   grid.innerHTML = '';
@@ -331,6 +346,8 @@ function renderCatalog(newPrograms, catalog) {
         card.innerHTML =
           // カタログはタイトル全文(CSS側でnowrap解除済み、必要なら2-3行に折り返す)
           `<div class="sc-title">${escapeHtml((p.title || '').replace(/[:：]/g, '｜').trim())}</div>` +
+          // 英語講座(物理シミュレーション)は英語タイトルも添える。シートの英語タイトルは2行目が内容を表すので2行目を使う
+          (cat.key === 'd' && p.titleEn ? `<div class="sc-en">${escapeHtml(englishSubtitle(p.titleEn))}</div>` : '') +
           // 説明文: ラテ短(広告コピー)があれば優先(3行カード)、無ければ ラテ欄を~58字で切る
           `<div class="sc-desc">${escapeHtml(p.latteShort || truncateLatte(p.latte || p.content, 58))}</div>`;
       } else if (id) {
@@ -430,7 +447,28 @@ function renderSchedule(monthRows, catalog, firstAirByProgram, month) {
       // 通常セル
       const hasNew = d.slots.some(s => firstAirByProgram.get(s.programId) === d.date);
       const cell = makeCell('sched-content' + (hasNew ? ' has-new' : ''), '');
+      for (let b = 0; b < 3; b++) {
+        const runs = d.slots.filter(x => x.block === b);
+        if (runs.length < 2) continue;
+        // ブロック内に複数の番組 → 説明文なしで番組ごとに1行ずつ並べる
+        const block = document.createElement('div');
+        block.className = 'slot-block multi';
+        block.innerHTML = runs.map(slot => {
+          const p = catalog[slot.programId] || { title: slot.programId };
+          const isNew = firstAirByProgram.get(slot.programId) === d.date;
+          const cat = identifyCategory(slot.programId) || 'a';
+          const nameTxt = p.titleShort || shortenTitle(p.title || slot.programId);
+          return `<div class="slot-line1">` +
+            `<span class="time">${slot.time}</span>` +
+            `<span class="cat-dot ${cat}"></span>` +
+            `<span class="name${isNew ? ' is-new' : ''}">${escapeHtml(nameTxt)}</span>` +
+          `</div>`;
+        }).join('');
+        block.dataset.block = b;
+        cell.appendChild(block);
+      }
       for (const slot of d.slots) {
+        if (d.slots.filter(x => x.block === slot.block).length > 1) continue;
         const p = catalog[slot.programId] || { title: slot.programId, goal: '', content: '' };
         const isNew = firstAirByProgram.get(slot.programId) === d.date;
         const cat = identifyCategory(slot.programId) || 'a';
@@ -445,8 +483,11 @@ function renderSchedule(monthRows, catalog, firstAirByProgram, month) {
             `<span class="name${isNew ? ' is-new' : ''}">${escapeHtml(nameTxt)}</span>` +
           `</div>` +
           `<div class="slot-desc">${escapeHtml(descTxt)}</div>`;
+        block.dataset.block = slot.block;
         cell.appendChild(block);
       }
+      // ブロック順(①②③)に並べ直す
+      [...cell.children].sort((x, y) => x.dataset.block - y.dataset.block).forEach(el => cell.appendChild(el));
       table.appendChild(cell);
     }
   }
